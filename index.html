@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bukti Kirim SBU</title>
+<meta name="description" content="Kamera bukti pengiriman LPG dengan stempel waktu, lokasi GPS dan data nota.">
+<meta name="theme-color" content="#0b2a3a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#flame"/></svg>
+    <div><b>Bukti Kirim</b><small>PT. Surya Baja Utama</small></div>
+  </div>
+  <div class="topbtns">
+    <button id="langBtn" class="ghost" type="button">EN</button>
+    <button id="histBtn" class="ghost" type="button" data-t="history">Riwayat</button>
+    <button id="setBtn" class="ghost" type="button" aria-label="Pengaturan / Settings">⚙</button>
+  </div>
+</header>
+
+<!-- MAIN: delivery form -->
+<main id="formView" class="view">
+  <div class="chips">
+    <span id="chipGps" class="chip wait"><i></i><span data-t="gpsWait">Mencari GPS…</span></span>
+    <span id="chipTime" class="chip wait"><i></i><span data-t="timeWait">Cek jam…</span></span>
+  </div>
+  <p id="addrLine" class="addr"></p>
+
+  <section class="card">
+    <h2 data-t="deliveryData">Data pengiriman</h2>
+    <label><span data-t="customer">Nama pelanggan / toko</span>
+      <input id="fCustomer" list="custList" autocomplete="off" enterkeyhint="next" placeholder="Toko Makmur Jaya">
+      <datalist id="custList"></datalist>
+    </label>
+    <label><span data-t="nota">Nomor nota / invoice</span>
+      <input id="fNota" autocomplete="off" enterkeyhint="next" placeholder="SJ-0012345">
+    </label>
+
+    <div class="qtyhead" data-t="qtyTitle">Jumlah tabung LPG</div>
+    <div class="qtys">
+      <div class="qty"><span class="kg">12 Kg</span><div class="step"><button type="button" data-d="-1" data-k="q12">−</button><input id="q12" inputmode="numeric" value="0"><button type="button" data-d="1" data-k="q12">+</button></div></div>
+      <div class="qty"><span class="kg">5,5 Kg</span><div class="step"><button type="button" data-d="-1" data-k="q55">−</button><input id="q55" inputmode="numeric" value="0"><button type="button" data-d="1" data-k="q55">+</button></div></div>
+      <div class="qty"><span class="kg">50 Kg</span><div class="step"><button type="button" data-d="-1" data-k="q50">−</button><input id="q50" inputmode="numeric" value="0"><button type="button" data-d="1" data-k="q50">+</button></div></div>
+    </div>
+
+    <label><span data-t="note">Catatan (boleh kosong)</span>
+      <input id="fNote" autocomplete="off" placeholder="" data-tp="notePh">
+    </label>
+    <p class="who"><span data-t="driverIs">Sopir:</span> <b id="whoDriver">—</b> · <span id="whoBranch">—</span> <button type="button" class="link" id="whoEdit" data-t="change">ubah</button></p>
+  </section>
+
+  <button id="openCam" class="big" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l1.5 2H20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3.5L9 4Zm3 4.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z" fill="currentColor"/></svg>
+    <span data-t="takePhoto">Ambil foto bukti</span>
+  </button>
+  <button id="nativeCam" class="plain" type="button" data-t="useNative">Kamera tidak muncul? Pakai kamera HP</button>
+  <input id="fileIn" type="file" accept="image/*" capture="environment" hidden>
+  <p class="foot" data-t="footHint">Foto disimpan dengan stempel jam, tanggal, lokasi dan data nota. Tidak bisa diubah setelah diambil.</p>
+</main>
+
+<!-- CAMERA -->
+<section id="camView" class="view cam" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <div class="camstamp">
+    <b id="liveClock">--:--:--</b>
+    <span id="liveDate"></span>
+    <span id="liveGps"></span>
+  </div>
+  <div class="cambar">
+    <button id="camClose" class="round" type="button" aria-label="Tutup">✕</button>
+    <button id="shutter" class="shutter" type="button" aria-label="Ambil foto"></button>
+    <button id="camFlip" class="round" type="button" aria-label="Ganti kamera">⟲</button>
+  </div>
+  <p id="camMsg" class="cammsg" hidden></p>
+</section>
+
+<!-- RESULT -->
+<section id="resView" class="view" hidden>
+  <div class="resimg"><img id="resImg" alt="Foto bukti dengan stempel"></div>
+  <p id="resWarn" class="warn" hidden></p>
+  <button id="shareBtn" class="big wa" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 1.8a8.2 8.2 0 1 1-4.2 15.3l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 0 1 12 3.8Zm-3.3 4.4c-.2 0-.5 0-.7.3-.3.3-1 1-1 2.3s1 2.7 1.2 2.9c.1.2 2 3.1 4.9 4.3 2.4 1 2.9.8 3.4.7.5 0 1.7-.7 1.9-1.4.2-.7.2-1.2.2-1.4l-.5-.3-1.7-.8c-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1-.3-.1-1.1-.4-2-1.3-.8-.7-1.3-1.5-1.4-1.8-.2-.3 0-.4.1-.5l.4-.5.3-.4v-.5l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5Z"/></svg>
+    <span data-t="shareWa">Kirim ke WhatsApp</span>
+  </button>
+  <div class="row2">
+    <button id="saveBtn" class="mid" type="button" data-t="save">Simpan ke HP</button>
+    <button id="retakeBtn" class="mid" type="button" data-t="retake">Foto ulang</button>
+  </div>
+  <button id="newBtn" class="plain" type="button" data-t="newDelivery">Selesai – pengiriman berikutnya</button>
+  <p id="saveHint" class="foot" hidden></p>
+</section>
+
+<!-- SETTINGS -->
+<dialog id="setDlg">
+  <form method="dialog" id="setForm">
+    <h2 data-t="settings">Pengaturan</h2>
+    <label><span data-t="driverName">Nama sopir</span><input id="sDriver" autocomplete="name" placeholder="Budi Santoso"></label>
+    <label><span data-t="vehicle">Nomor polisi kendaraan (boleh kosong)</span><input id="sPlate" autocomplete="off" placeholder="KT 1234 AB"></label>
+    <label><span data-t="branch">Cabang</span>
+      <select id="sBranch"><option>Samarinda</option><option>Tenggarong</option></select>
+    </label>
+    <div class="dlgbtns"><button value="ok" class="mid solid" data-t="saveSettings">Simpan</button></div>
+  </form>
+</dialog>
+
+<!-- HISTORY -->
+<dialog id="histDlg">
+  <div class="dlghead"><h2 data-t="history">Riwayat</h2><button type="button" class="ghost dark" id="histClose" data-t="close">Tutup</button></div>
+  <p class="small" data-t="histNote">50 foto terakhir di HP ini. Foto aslinya ada di Galeri / Download.</p>
+  <ul id="histList" class="hist"></ul>
+  <details class="check">
+    <summary data-t="checkTitle">Cek kode di foto (untuk kantor)</summary>
+    <p class="small" data-t="checkHelp">Ketik persis seperti tertulis di stempel foto. Jika ada yang diubah, kode tidak akan cocok.</p>
+    <label><span data-t="cDate">Tanggal &amp; jam (contoh 19/12/2026 14:05:32)</span><input id="cTime" autocomplete="off"></label>
+    <div class="two">
+      <label><span>Lat</span><input id="cLat" inputmode="decimal" autocomplete="off"></label>
+      <label><span>Long</span><input id="cLon" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <label><span data-t="nota">Nomor nota / invoice</span><input id="cNota" autocomplete="off"></label>
+    <label><span data-t="code">Kode</span><input id="cCode" autocomplete="off" placeholder="XXXX-XXXX"></label>
+    <button type="button" class="mid solid" id="cBtn" data-t="check">Cek</button>
+    <p id="cOut" class="cout"></p>
+  </details>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="flame" viewBox="0 0 32 32"><path fill="#ff7a1a" d="M16 2c1 6 8 9 8 17a8 8 0 0 1-16 0c0-4 2-6 3-8 .5 3 2 4 3 4-1-5 1-9 2-13Z"/><path fill="#ffd23f" d="M16 15c.6 3 4 4.5 4 8a4 4 0 0 1-8 0c0-2 1-3 1.6-4 .3 1.4 1 2 1.6 2-.5-2.6.3-4.4.8-6Z"/></symbol>
+</svg>
+
+<script src="app.js"></script>
+</body>
+</html>
