@@ -7,6 +7,11 @@ const COMPANY = 'PT. SURYA BAJA UTAMA';
 const SALT = 'SBU-bukti-kirim-v1';      // part of the verification code
 const MAX_SIDE = 2560;                   // longest side of saved photo
 const $ = id => document.getElementById(id);
+// Running inside the installed Android app (Capacitor) instead of a browser?
+const CAP = window.Capacitor;
+const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
+const PLUG = NATIVE ? CAP.Plugins : {};
+const SITE = 'https://widhinataang-creator.github.io/bukti-kirim/';   // used for the internet clock check in the app
 
 /* ---------- text (Indonesian / English) ---------- */
 const T = {
@@ -30,7 +35,9 @@ const T = {
     shareFallback:'HP ini tidak bisa kirim langsung. Foto sudah disimpan — buka WhatsApp lalu lampirkan foto dari Galeri/Download.',
     saved:'Foto disimpan', savedIos:'Di iPhone: tekan "Kirim ke WhatsApp" lalu pilih "Simpan Gambar".',
     codeOk:'✓ Kode COCOK — data di foto asli.', codeBad:'✗ Kode TIDAK cocok — data di foto mungkin diubah, atau salah ketik.',
-    noHist:'Belum ada foto.', makingPhoto:'Membuat foto…'
+    noHist:'Belum ada foto.', makingPhoto:'Membuat foto…',
+    getApp:'Pasang aplikasi Android', getAppSub:'Lebih cepat, foto otomatis masuk Galeri',
+    savedGallery:'✓ Tersimpan di Galeri, album "Bukti Kirim".', saveFailed:'Gagal menyimpan ke Galeri. Coba tekan Simpan ke HP lagi.'
   },
   en: {
     history:'History', settings:'Settings', gpsWait:'Finding GPS…', timeWait:'Checking clock…',
@@ -52,7 +59,9 @@ const T = {
     shareFallback:'This phone cannot send directly. The photo is saved — open WhatsApp and attach it from Gallery/Downloads.',
     saved:'Photo saved', savedIos:'On iPhone: tap "Send to WhatsApp" and choose "Save Image".',
     codeOk:'✓ Code MATCHES — the photo details are original.', codeBad:'✗ Code does NOT match — details may have been changed, or a typing mistake.',
-    noHist:'No photos yet.', makingPhoto:'Making photo…'
+    noHist:'No photos yet.', makingPhoto:'Making photo…',
+    getApp:'Install the Android app', getAppSub:'Faster, photos go straight to the Gallery',
+    savedGallery:'✓ Saved to Gallery, album "Bukti Kirim".', saveFailed:'Could not save to Gallery. Tap Save to phone again.'
   }
 };
 
@@ -101,9 +110,15 @@ async function checkClock(timeoutMs = 5000) {
   const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const t0 = Date.now();
-    const r = await fetch('./?clock=' + t0, { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+    let h = null;
+    if (NATIVE && PLUG.CapacitorHttp) {
+      const r = await PLUG.CapacitorHttp.request({ url: SITE + '?clock=' + t0, method: 'HEAD', connectTimeout: timeoutMs, readTimeout: timeoutMs });
+      const hd = r.headers || {}; h = hd.Date || hd.date || hd.DATE || null;
+    } else {
+      const r = await fetch('./?clock=' + t0, { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+      h = r.headers.get('date');
+    }
     const t1 = Date.now();
-    const h = r.headers.get('date');
     if (h) {
       const server = Date.parse(h) + 500;          // header has 1 s precision
       clock.offset = server - (t0 + t1) / 2;
@@ -330,6 +345,7 @@ async function finish(srcCanvas, when, source) {
   result = { blob, file, name, text, data, url: URL.createObjectURL(blob) };
   addHistory(out, data);
   showResult();
+  if (NATIVE) nativeSave().then(ok => { if (ok) { $('saveHint').textContent = t('savedGallery'); $('saveHint').hidden = false; } });
 }
 
 function drawStamp(src, d) {
@@ -448,8 +464,37 @@ function download() {
   document.body.appendChild(a); a.click(); a.remove();
 }
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/* --- installed app: write the photo to a file, then share / save it with Android itself --- */
+function blobToB64(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+}
+async function nativeFile() {
+  if (result.uri) return result.uri;
+  const w = await PLUG.Filesystem.writeFile({ path: result.name, data: await blobToB64(result.blob), directory: 'CACHE' });
+  result.uri = w.uri; return w.uri;
+}
+let albumIdCache = null;
+async function albumId() {
+  if (albumIdCache) return albumIdCache;
+  const find = async () => ((await PLUG.Media.getAlbums()).albums || []).find(a => a.name === 'Bukti Kirim');
+  let a = await find();
+  if (!a) { await PLUG.Media.createAlbum({ name: 'Bukti Kirim' }); a = await find(); }
+  albumIdCache = a && a.identifier; return albumIdCache;
+}
+async function nativeSave() {
+  if (result.saved) return true;
+  try {
+    await PLUG.Media.savePhoto({ path: await nativeFile(), albumIdentifier: await albumId(), fileName: result.name.replace(/\.jpg$/, '') });
+    result.saved = true; return true;
+  } catch (e) { console.warn('save failed', e); return false; }
+}
 $('shareBtn').addEventListener('click', async () => {
   if (!result) return;
+  if (NATIVE) {
+    try { await PLUG.Share.share({ title: 'Bukti Kirim', text: result.text, files: [await nativeFile()], dialogTitle: t('shareWa') }); }
+    catch (e) { if (!/cancel/i.test(String(e && e.message))) toast(String(e && e.message || e)); }
+    return;
+  }
   const files = [result.file];
   if (navigator.canShare && navigator.canShare({ files })) {
     try { await navigator.share({ files, text: result.text }); return; }
@@ -457,8 +502,13 @@ $('shareBtn').addEventListener('click', async () => {
   }
   download(); toast(t('shareFallback'), 6000);
 });
-$('saveBtn').addEventListener('click', () => {
+$('saveBtn').addEventListener('click', async () => {
   if (!result) return;
+  if (NATIVE) {
+    const ok = await nativeSave();
+    $('saveHint').textContent = ok ? t('savedGallery') : t('saveFailed'); $('saveHint').hidden = false;
+    return;
+  }
   download();
   $('saveHint').textContent = isIOS ? t('savedIos') : t('saved') + ': ' + result.name; $('saveHint').hidden = false;
 });
@@ -503,10 +553,11 @@ addEventListener('online', () => checkClock());
 addEventListener('offline', renderTime);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkClock(); });
 applyLang(); renderWho(); loadDraft(); fillCustList();
+if (!NATIVE && /Android/i.test(navigator.userAgent)) $('getApp').hidden = false;
 startGps(); checkClock();
 setInterval(checkClock, 10 * 60e3);
 if (!settings.driver) setTimeout(openSettings, 400);
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // test hook used only to make sample photos on a computer
 window.__sbu = { drawStamp, makeCode, fmtNum, fmtLong, zoneName, gps, clock, finish };
