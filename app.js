@@ -358,8 +358,19 @@ function drawStamp(src, d) {
 
   const u = Math.min(W, H) / 100;          // 1% of the short side
   const F = (w, px) => `${w} ${Math.round(px)}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
-  const m = 2.4 * u, pad = 2.6 * u, boxW = Math.min(W - 2 * m, 92 * u);
-  const fs = 2.9 * u, lh = fs * 1.38;
+  // No background box: text is drawn straight on the photo with a dark outline + shadow
+  // so it stays readable on bright and dark pictures.
+  const m = 2.2 * u, boxW = Math.min(W - 2 * m, 72 * u);
+  const fs = 1.9 * u, lh = fs * 1.34;
+  const ink = (txt, x, y, col, align) => {
+    g.textAlign = align || 'left';
+    g.lineJoin = 'round'; g.lineWidth = Math.max(1.5, fs * 0.26);
+    g.shadowColor = 'rgba(0,0,0,0.75)'; g.shadowBlur = fs * 0.5; g.shadowOffsetX = 0; g.shadowOffsetY = fs * 0.06;
+    g.strokeStyle = 'rgba(0,0,0,0.65)'; g.strokeText(txt, x, y);
+    g.shadowColor = 'transparent';
+    g.fillStyle = col; g.fillText(txt, x, y);
+    g.textAlign = 'left';
+  };
 
   // lines: [label, value, colour]
   const rows = [];
@@ -372,8 +383,8 @@ function drawStamp(src, d) {
   if (d.note) rows.push(['Catatan', d.note]);
 
   // wrap values
-  const labW = 15 * u, valW = boxW - 2 * pad - labW;
-  g.font = F(500, fs);
+  const labW = 10.5 * u, valW = boxW - labW;
+  g.font = F(600, fs);
   const wrap = (txt, maxW, maxLines) => {
     const words = String(txt).split(/\s+/), lines = []; let cur = '';
     for (const w of words) {
@@ -384,7 +395,7 @@ function drawStamp(src, d) {
     if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
     return lines;
   };
-  const wrapped = rows.map(([l, v, col]) => ({ l, col, lines: wrap(v, valW, l === 'Alamat' ? 3 : 2) }));
+  const wrapped = rows.map(([l, v, col]) => ({ l, col, lines: wrap(v, valW, 2) }));
   const bodyH = wrapped.reduce((s, r) => s + r.lines.length * lh, 0);
 
   // status line
@@ -392,57 +403,47 @@ function drawStamp(src, d) {
   const timeFlag = cs.ok === null ? ['Jam tidak dicek (offline)', '#ffd23f'] : cs.ok ? ['✓ Jam dicek internet', '#9cf0bf'] : [`! Jam HP beda ${cs.mins} mnt`, '#ffb4a8'];
   const srcFlag = d.source === 'live' ? ['✓ Foto langsung', '#9cf0bf'] : ['! Dari galeri', '#ffb4a8'];
 
-  const timeFs = 11 * u, headH = timeFs * 1.05 + 1.2 * u;
-  const footH = fs * 2.6;
-  const boxH = pad + headH + 1.4 * u + bodyH + 1.2 * u + footH + pad * 0.6;
-  const x0 = m, y0 = H - m - boxH;
-
-  // panel
-  g.fillStyle = 'rgba(8, 26, 36, 0.72)';
-  roundRect(g, x0, y0, boxW, boxH, 2 * u); g.fill();
-  g.fillStyle = '#ff7a1a';
-  roundRect(g, x0, y0, 1.1 * u, boxH, 0.5 * u); g.fill();
+  const timeFs = 7 * u, headH = timeFs * 1.02;
+  const footH = fs * 2.5;
+  const totalH = headH + 1 * u + bodyH + 0.8 * u + footH;
+  const x = m;
+  let y = H - m - totalH;
+  g.textBaseline = 'top';
 
   // big time + date
   const hhmm = `${p2(d.when.getHours())}:${p2(d.when.getMinutes())}`;
-  let x = x0 + pad, y = y0 + pad;
-  g.textBaseline = 'top'; g.fillStyle = '#fff';
-  g.font = F(800, timeFs); g.fillText(hhmm, x, y - timeFs * 0.08);
+  g.font = F(800, timeFs); ink(hhmm, x, y - timeFs * 0.08, '#fff');
   const tw = g.measureText(hhmm).width;
-  const sx = x + tw + 2.4 * u;
-  g.fillStyle = '#ffd23f'; g.fillRect(sx - 1.2 * u, y + 0.6 * u, 0.5 * u, timeFs * 0.9);
-  g.fillStyle = '#fff'; g.font = F(700, fs * 1.12);
-  g.fillText(fitText(g, fmtLong(d.when), boxW - (sx - x0) - pad), sx, y + 0.4 * u);
-  g.font = F(500, fs); g.fillStyle = '#d7e6ee';
-  g.fillText(fitText(g, `${d.timeStr}  ${d.zone}`, boxW - (sx - x0) - pad), sx, y + 0.4 * u + fs * 1.55);
-  y += headH + 1.4 * u;
+  const sx = x + tw + 2 * u;
+  g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = fs * 0.4;
+  g.fillStyle = '#ff7a1a'; g.fillRect(sx - 1 * u, y + 0.4 * u, 0.45 * u, timeFs * 0.85);
+  g.shadowColor = 'transparent';
+  g.font = F(700, fs * 1.15);
+  ink(fitText(g, fmtLong(d.when), boxW - (sx - x)), sx, y + 0.3 * u, '#fff');
+  g.font = F(600, fs);
+  ink(fitText(g, `${d.timeStr}  ${d.zone}`, boxW - (sx - x)), sx, y + 0.3 * u + fs * 1.6, '#fff');
+  y += headH + 1 * u;
 
   // rows
   for (const r of wrapped) {
-    g.font = F(700, fs * 0.9); g.fillStyle = '#ffb36b';
-    g.fillText(r.l, x, y + fs * 0.08);
-    g.font = F(r.l === 'Pelanggan' || r.l === 'Isi' ? 700 : 500, fs); g.fillStyle = r.col || '#fff';
-    r.lines.forEach((ln, i) => g.fillText(ln, x + labW, y + i * lh));
+    g.font = F(700, fs * 0.92); ink(r.l, x, y + fs * 0.06, '#ffc285');
+    g.font = F(r.l === 'Pelanggan' || r.l === 'Isi' ? 800 : 600, fs);
+    r.lines.forEach((ln, i) => ink(ln, x + labW, y + i * lh, r.col || '#fff'));
     y += r.lines.length * lh;
   }
 
-  // footer: company, flags, code
-  y += 1.2 * u;
-  g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(x, y - 0.6 * u, boxW - 2 * pad, Math.max(1, 0.15 * u));
-  g.font = F(800, fs * 0.95); g.fillStyle = '#fff'; g.fillText(COMPANY, x, y + 0.4 * u);
-  g.font = F(800, fs * 1.05); g.textAlign = 'right'; g.fillStyle = '#ffd23f';
-  g.fillText('Kode ' + d.code, x0 + boxW - pad, y + 0.3 * u);
-  g.textAlign = 'left';
-  g.font = F(600, fs * 0.85);
-  let fx = x, fy = y + fs * 1.45;
-  for (const [txt, col] of [timeFlag, srcFlag]) { g.fillStyle = col; g.fillText(txt, fx, fy); fx += g.measureText(txt).width + 3 * u; }
+  // footer: company, code, checks
+  y += 0.8 * u;
+  g.font = F(800, fs * 0.95); ink(COMPANY, x, y, '#fff');
+  const cw = g.measureText(COMPANY).width;
+  g.font = F(800, fs * 1.05); ink('Kode ' + d.code, x + cw + 2.5 * u, y - fs * 0.05, '#ffd23f');
+  g.font = F(700, fs * 0.85);
+  let fx = x; const fy = y + fs * 1.35;
+  for (const [txt, col] of [timeFlag, srcFlag]) { ink(txt, fx, fy, col); fx += g.measureText(txt).width + 2.5 * u; }
 
   // small corner tag (makes cropping the stamp off obvious)
-  const tag = `${d.timeStr} · ${d.code}`;
-  g.font = F(700, 2.2 * u);
-  const tgw = g.measureText(tag).width + 2.4 * u;
-  g.fillStyle = 'rgba(8, 26, 36, 0.6)'; roundRect(g, W - m - tgw, m, tgw, 3.8 * u, 1 * u); g.fill();
-  g.fillStyle = '#fff'; g.fillText(tag, W - m - tgw + 1.2 * u, m + 0.8 * u);
+  g.font = F(700, 1.7 * u);
+  ink(`${d.timeStr} · ${d.code}`, W - m, m, '#fff', 'right');
   return c;
 }
 function fitText(g, s, maxW) { if (g.measureText(s).width <= maxW) return s; while (s.length > 3 && g.measureText(s + '…').width > maxW) s = s.slice(0, -1); return s + '…'; }
