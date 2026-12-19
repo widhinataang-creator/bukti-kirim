@@ -12,6 +12,9 @@ const CAP = window.Capacitor;
 const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const PLUG = NATIVE ? CAP.Plugins : {};
 const SITE = 'https://widhinataang-creator.github.io/bukti-kirim/';   // used for the internet clock check in the app
+// Online storage (Google Drive + Sheet through the company's Google Apps Script). Empty URL = upload off.
+const UPLOAD_URL = 'https://script.google.com/macros/s/AKfycbzCJOp-FFBqqNmZkRs63LYJrptIm4rqURwmwkfRb87L_fTrnRp5fPOo2QzBy9UiAbuR/exec';
+const UPLOAD_KEY = 'zmkz4-mla8dsXIBCjFZU7pD_';
 
 /* ---------- text (Indonesian / English) ---------- */
 const T = {
@@ -37,7 +40,8 @@ const T = {
     codeOk:'✓ Kode COCOK — data di foto asli.', codeBad:'✗ Kode TIDAK cocok — data di foto mungkin diubah, atau salah ketik.',
     noHist:'Belum ada foto.', makingPhoto:'Membuat foto…',
     getApp:'Pasang aplikasi Android', getAppSub:'Lebih cepat, foto otomatis masuk Galeri',
-    savedGallery:'✓ Tersimpan di Galeri, album "Bukti Kirim".', saveFailed:'Gagal menyimpan ke Galeri. Coba tekan Simpan ke HP lagi.'
+    savedGallery:'✓ Tersimpan di Galeri, album "Bukti Kirim".', saveFailed:'Gagal menyimpan ke Galeri. Coba tekan Simpan ke HP lagi.',
+    cloudAll:'Semua foto sudah di Drive', cloudWait:'{n} foto menunggu upload', cloudBusy:'Mengupload {n} foto…', cloudSent:'✓ Foto dikirim ke Drive kantor', cloudQueued:'Foto akan dikirim ke Drive saat ada sinyal', upOk:'☁ di Drive', upWait:'⏳ menunggu upload'
   },
   en: {
     history:'History', settings:'Settings', gpsWait:'Finding GPS…', timeWait:'Checking clock…',
@@ -61,7 +65,8 @@ const T = {
     codeOk:'✓ Code MATCHES — the photo details are original.', codeBad:'✗ Code does NOT match — details may have been changed, or a typing mistake.',
     noHist:'No photos yet.', makingPhoto:'Making photo…',
     getApp:'Install the Android app', getAppSub:'Faster, photos go straight to the Gallery',
-    savedGallery:'✓ Saved to Gallery, album "Bukti Kirim".', saveFailed:'Could not save to Gallery. Tap Save to phone again.'
+    savedGallery:'✓ Saved to Gallery, album "Bukti Kirim".', saveFailed:'Could not save to Gallery. Tap Save to phone again.',
+    cloudAll:'All photos are in Drive', cloudWait:'{n} photo(s) waiting to upload', cloudBusy:'Uploading {n} photo(s)…', cloudSent:'✓ Photo sent to the office Drive', cloudQueued:'Photo will be sent to Drive when there is signal', upOk:'☁ in Drive', upWait:'⏳ waiting to upload'
   }
 };
 
@@ -79,7 +84,7 @@ function applyLang() {
   document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t(e.dataset.t); });
   document.querySelectorAll('[data-tp]').forEach(e => { e.placeholder = t(e.dataset.tp); });
   $('langBtn').textContent = lang === 'id' ? 'EN' : 'ID';
-  renderGps(); renderTime();
+  renderGps(); renderTime(); renderCloud();
 }
 
 /* ---------- toast ---------- */
@@ -324,6 +329,7 @@ async function finish(srcCanvas, when, source) {
     acc: useGps ? Math.round(p.coords.accuracy) : null,
     gpsAgeMin: useGps ? Math.round((Date.now() - p.timestamp) / 60000) : null,
     addr: gps.addr, customer: $('fCustomer').value.trim(), nota, items: itemsText(), note: $('fNote').value.trim(),
+    q12: qty('q12'), q55: qty('q55'), q50: qty('q50'),
     driver: settings.driver, plate: settings.plate, branch: settings.branch, code, clock: cs, source
   };
   const out = drawStamp(srcCanvas, data);
@@ -514,7 +520,91 @@ $('saveBtn').addEventListener('click', async () => {
   $('saveHint').textContent = isIOS ? t('savedIos') : t('saved') + ': ' + result.name; $('saveHint').hidden = false;
 });
 $('retakeBtn').addEventListener('click', () => { $('resView').hidden = true; $('formView').hidden = false; openCamera(); });
-$('newBtn').addEventListener('click', () => { $('resView').hidden = true; $('formView').hidden = false; clearForm(); fillCustList(); window.scrollTo(0, 0); });
+$('newBtn').addEventListener('click', () => { queueResult(); $('resView').hidden = true; $('formView').hidden = false; clearForm(); fillCustList(); window.scrollTo(0, 0); });
+
+/* ---------- online storage: waiting list + upload ----------
+   Photos wait in the phone's own storage (IndexedDB) until they reach Google Drive,
+   so nothing is lost with no signal or if the app is closed. */
+const QDB = {
+  db: null,
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('sbu_queue', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'name' });
+      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('q', mode), st = t.objectStore('q'); let out;
+      const r = fn(st); if (r) r.onsuccess = () => { out = r.result; };
+      t.oncomplete = () => res(out); t.onerror = () => rej(t.error);
+    });
+  },
+  put(item) { return this.tx('readwrite', st => st.put(item)); },
+  del(name) { return this.tx('readwrite', st => st.delete(name)); },
+  all() { return this.tx('readonly', st => st.getAll()); }
+};
+function markHistory(name, up) {
+  const list = store.get('sbu_hist', []); const h = list.find(x => x.name === name);
+  if (h) { h.up = up; store.set('sbu_hist', list); }
+}
+async function queueResult() {
+  if (!UPLOAD_URL || !result || result.queued) return;
+  result.queued = true;
+  const d = result.data;
+  const meta = {
+    time: d.timeStr, zone: d.zone, branch: d.branch, driver: d.driver, plate: d.plate, customer: d.customer,
+    nota: d.nota, q12: d.q12, q55: d.q55, q50: d.q50, items: d.items, note: d.note, addr: d.addr,
+    lat: d.lat === null ? '' : d.lat.toFixed(6), lon: d.lon === null ? '' : d.lon.toFixed(6), acc: d.acc === null ? '' : d.acc,
+    code: d.code, clock: d.clock.ok === null ? 'tidak dicek' : d.clock.ok ? 'cocok' : 'beda ' + d.clock.mins + ' mnt',
+    source: d.source === 'live' ? 'langsung' : 'galeri'
+  };
+  try { await QDB.put({ name: result.name, blob: result.blob, meta, added: Date.now(), tries: 0 }); markHistory(result.name, false); }
+  catch (e) { console.warn('queue failed', e); result.queued = false; return; }
+  toast(navigator.onLine ? t('cloudSent') : t('cloudQueued'), 2500);
+  uploadQueue();
+}
+let upBusy = false;
+async function sendOne(item) {
+  const body = JSON.stringify({ key: UPLOAD_KEY, name: item.name, meta: item.meta, photo: await blobToB64(item.blob) });
+  let j;
+  if (NATIVE && PLUG.CapacitorHttp) {
+    const r = await PLUG.CapacitorHttp.request({ url: UPLOAD_URL, method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, data: body, connectTimeout: 30000, readTimeout: 60000 });
+    j = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+  } else {
+    // text/plain keeps this a "simple" request, which Google Apps Script accepts from a browser
+    const r = await fetch(UPLOAD_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, redirect: 'follow' });
+    j = await r.json();
+  }
+  if (!j || !j.ok) throw new Error((j && j.error) || 'upload failed');
+  return j;
+}
+async function uploadQueue() {
+  if (!UPLOAD_URL || upBusy || !navigator.onLine) { renderCloud(); return; }
+  upBusy = true;
+  try {
+    let items = (await QDB.all()).sort((a, b) => a.added - b.added);
+    for (const it of items) {
+      renderCloud(items.length, true);
+      try { await sendOne(it); await QDB.del(it.name); markHistory(it.name, true); items = items.filter(x => x !== it); }
+      catch (e) { console.warn('upload failed, will retry', e); it.tries = (it.tries || 0) + 1; await QDB.put(it).catch(() => {}); break; }
+    }
+  } catch (e) { console.warn(e); }
+  upBusy = false;
+  renderCloud();
+}
+async function renderCloud(n, busy) {
+  const el = $('chipCloud'); if (!el) return;
+  if (!UPLOAD_URL) { el.hidden = true; return; }
+  el.hidden = false;
+  if (n === undefined) { try { n = (await QDB.all()).length; } catch { n = 0; } }
+  el.className = 'chip ' + (n ? (busy ? 'wait' : 'bad') : 'ok');
+  el.lastElementChild.textContent = n ? t(busy ? 'cloudBusy' : 'cloudWait', { n }) : t('cloudAll');
+}
 
 /* ---------- history ---------- */
 function addHistory(canvas, d) {
@@ -522,7 +612,7 @@ function addHistory(canvas, d) {
   th.width = Math.round(canvas.width * s); th.height = Math.round(canvas.height * s);
   th.getContext('2d').drawImage(canvas, 0, 0, th.width, th.height);
   const list = store.get('sbu_hist', []);
-  list.unshift({ time: d.timeStr, customer: d.customer, nota: d.nota, items: d.items, code: d.code, lat: d.lat, lon: d.lon, thumb: th.toDataURL('image/jpeg', 0.6) });
+  list.unshift({ name: result && result.name, time: d.timeStr, customer: d.customer, nota: d.nota, items: d.items, code: d.code, lat: d.lat, lon: d.lon, thumb: th.toDataURL('image/jpeg', 0.6) });
   list.length = Math.min(list.length, 50);
   while (!store.set('sbu_hist', list) && list.length > 1) list.pop();
 }
@@ -536,7 +626,7 @@ function renderHistory() {
     const div = document.createElement('div');
     const b = document.createElement('b'); b.textContent = h.customer;
     const s1 = document.createElement('div'); s1.textContent = [h.time, h.nota, h.items].filter(Boolean).join(' · ');
-    const s2 = document.createElement('code'); s2.textContent = 'Kode ' + h.code;
+    const s2 = document.createElement('code'); s2.textContent = 'Kode ' + h.code + (UPLOAD_URL && h.name && h.up !== undefined ? '  ' + (h.up ? t('upOk') : t('upWait')) : '');
     div.append(b, s1, s2); li.append(img, div); ul.appendChild(li);
   }
 }
@@ -550,13 +640,14 @@ $('cBtn').addEventListener('click', async () => {
 });
 
 /* ---------- start ---------- */
-addEventListener('online', () => checkClock());
+addEventListener('online', () => { checkClock(); uploadQueue(); });
 addEventListener('offline', renderTime);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkClock(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkClock(); uploadQueue(); } });
 applyLang(); renderWho(); loadDraft(); fillCustList();
 if (!NATIVE && /Android/i.test(navigator.userAgent)) $('getApp').hidden = false;
 startGps(); checkClock();
 setInterval(checkClock, 10 * 60e3);
+uploadQueue(); setInterval(uploadQueue, 2 * 60e3);
 if (!settings.driver) setTimeout(openSettings, 400);
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
